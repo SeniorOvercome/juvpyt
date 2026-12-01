@@ -1,0 +1,77 @@
+{
+  "name": "tradingagents-dsh",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "description": "A-share multi-agent research desk for DeepSeek Harness",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "tradingagents",
+    "a-shares",
+    "stock-research"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KylinMountain/tradingagents-dsh.git"
+  },
+  "homepage": "https://github.com/KylinMountain/tradingagents-dsh#readme",
+  "type": "module",
+  "exports": {
+    ".": "./src/host/host.mjs",
+    "./client": "./bundle/lib/client.js",
+    "./package.json": "./package.json",
+    "./research-scope": "./src/host/research-scope.mjs"
+  },
+  "files": [
+    "src/host/host.mjs",
+    "src/host/auto-evidence.mjs",
+    "src/host/bar-cache.mjs",
+    "src/host/cloud.mjs",
+    "src/host/defaults.mjs",
+    "src/host/market-days.mjs",
+    "src/host/research-host.mjs",
+    "src/host/conversation.mjs",
+    "src/host/conversation-store.mjs",
+    "src/host/reply-stream.mjs",
+    "src/host/seat-stream.mjs",
+    "src/host/research-date.mjs",
+    "src/host/research-scope.mjs",
+    "src/host/watchlist.mjs",
+    "bundle/cordis.patch.yml",
+    "bundle/lib/client.js",
+    "bundle/lib/cordis.patch.yml",
+    "bundle/lib/run-products.mjs",
+    "PROVENANCE.md",
+    "docs/licenses/APACHE-2.0.txt",
+    "docs/licenses/LUCIDE-LICENSE.txt",
+    "docs/licenses/TradingAgents-AShare.txt",
+    "docs/setup.md",
+    "docs/research-roles.md"
+  ],
+  "engines": {
+    "dsh": ">=0.3.0-rc.2 <0.4.0",
+    "node": "24.x"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./bundle/lib/cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/research/*.test.mts tests/ui/*.test.mts tests/host/*.test.mjs",
+    "pack:check": "node tests/pack.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {createDataClient,DataRefusal,parseBriefs,parseDataView} from '../../src/ui/data-api.ts'
+const state={ok:true,configured:true,sourceConfigured:true,bars:{configured:true,source:'TradingAgents Cloud'},
+  latest:{symbol:'600000.SH',path:'/discarded',secret:'discarded'},snapshots:[],lastAttempt:null}
+const json=(value:unknown)=>new Response(JSON.stringify(value))
+test('reads a real-shaped data summary without exposing local paths or credentials',()=>{
+  const result=parseDataView(state)
+  assert.deepEqual(Object.keys(result),['configured','analysts','cloud'])
+  assert.ok(!JSON.stringify(result).includes('discarded'))
+  assert.throws(()=>parseDataView({...state,configured:'yes'}),/无法核实/)
+})
+test('an action is sent as it is, and the view it answers with is read',async()=>{
+  const requests:unknown[]=[]
+  const client=createDataClient(async(url,options)=>{
+    assert.equal(url,'/api/tradingagents/data');assert.equal(options?.credentials,'same-origin')
+    requests.push(options?.body?JSON.parse(String(options.body)):undefined)
+    return json({...state,analysts:{mode:'quick'}})
+  })
+  await client.read()
+  assert.equal((await client.act({action:'mode',mode:'quick'})).analysts.mode,'quick')
+  assert.deepEqual(requests,[undefined,{action:'mode',mode:'quick'}])
+})
+
+test('plain HTTP and typed owner refusals are distinct from temporary unavailability',async()=>{
+  for(const reply of [new Response('Unauthorized',{status:401}),new Response('Forbidden',{status:403}),json({ok:false,code:'OWNER_REQUIRED'})]){
+    await assert.rejects(createDataClient(async()=>reply).read(),(reason:unknown)=>reason instanceof DataRefusal&&reason.denied)
+  }
+  await assert.rejects(createDataClient(async()=>json({ok:false,code:'DATA_UNAVAILABLE'})).read(),(reason:unknown)=>reason instanceof DataRefusal&&!reason.denied)
+  await assert.rejects(createDataClient(async()=>json({ok:false,code:'CLOUD_CODE_INVALID'})).act({action:'login',email:'me@example.com',code:'000000'}),/验证码不对/)
+})
+
+test('the choices for the next study are read with their defaults',async()=>{
+  const {parseAnalysts}=await import('../../src/ui/data-api.ts')
+  assert.deepEqual(parseAnalysts(null),{rounds:1,mode:'standard',modes:['quick','standard','full'],horizons:['short','long']})
+  // A Host that still lists analyst seats is read without them.
+  assert.deepEqual(parseAnalysts({selected:['news_analyst'],all:['news_analyst','market_analyst'],saved:true,rounds:2}),
+    {rounds:2,mode:'standard',modes:['quick','standard','full'],horizons:['short','long']})
+  // The horizons of the next study, short first; a Host that names none it knows looks at both.
+  assert.deepEqual([['long'],['long','short'],['week'],[],'short'].map(horizons=>parseAnalysts({horizons}).horizons),
+    [['long'],['short','long'],['short','long'],['short','long'],['short','long']])
+  const {horizonInfo}=await import('../../src/ui/data-api.ts')
+  assert.deepEqual(Object.keys(horizonInfo),(await import('../../src/research/horizon.mts')).horizonIds)
+  // The modes the Host offers; one that says nothing offers all three.
+  assert.deepEqual(parseAnalysts({modes:['standard','quick','deep']}).modes,['quick','standard'])
+  assert.deepEqual(parseAnalysts({modes:'full'}).modes,['quick','standard','full'])
+  // quick and full are kept; anything else, or a Host from before modes, reads as standard
+  assert.deepEqual(['quick','full','standard','deep',undefined].map(mode=>parseAnalysts({mode}).mode),
+    ['quick','full','standard','standard','standard'])
+})
+
+test('what is wrong with the data service reads as one plain line, and nothing is said when it works',async()=>{
+  const {parseCloud,cloudText,quotaLeft}=await import('../../src/ui/data-api.ts')
+  assert.deepEqual(parseCloud(undefined),{enabled:false,keyed:false,state:'off'})
+  assert.equal(cloudText(parseCloud(undefined)),'')
+  const ok=parseCloud({enabled:true,keyed:false,state:'ok',limit:5,remaining:3,at:'2026-03-09T08:00:00Z'})
+  assert.equal(cloudText(ok),'')
+  assert.deepEqual(quotaLeft(ok),{limit:5,left:3})
+  const spent=parseCloud({enabled:true,state:'error',code:'CLOUD_QUOTA_EXHAUSTED',resetAt:'2026-03-09T16:00:00Z'})
+  assert.equal(cloudText(spent),'今天的免费额度用完了，2026/3/10 00:00:00 恢复。')
+  assert.deepEqual(quotaLeft({...spent,limit:5}),{limit:5,left:0},'a spent quota has nothing left, whatever was last read')
+  assert.equal(quotaLeft(parseCloud({enabled:true,state:'unused'})),null)
+  assert.match(cloudText(parseCloud({enabled:true,state:'error',code:'CLOUD_NOT_CONFIGURED'})),/还没开通/)
+  assert.match(cloudText(parseCloud({enabled:true,keyed:true,state:'error',code:'CLOUD_AUTH_FAILED',ownKey:true})),/登录已失效/)
+  assert.equal(parseCloud({enabled:true,state:'error',code:'rm -rf'}).code,undefined)
+})
+
+test('plan, quota and the purchase page come from the service; other pages are not opened',async()=>{
+  const {parseCloud,planName,quotaLeft}=await import('../../src/ui/data-api.ts')
+  const state=parseCloud({enabled:true,keyed:true,ownKey:true,email:'m****@example.com',state:'ok',account:{plan:'pro',limit:200,remaining:180,expiresAt:'2027-03-09T00:00:00Z'},
+    upgradeUrl:'https://data.example.com/upgrade?device=d1'})
+  assert.deepEqual([planName(state.account?.plan),state.email,quotaLeft(state)],['专业版','m****@example.com',{limit:200,left:180}])
+  assert.equal(state.upgradeUrl,'https://data.example.com/upgrade?device=d1')
+  assert.equal(parseCloud({enabled:true,email:'<b>@x'}).email,undefined)
+})
+
+test('the free period hides buying; max and promo plans have names; an early-user discount is read',async()=>{
+  const {parseCloud,canBuy,planName,teaser}=await import('../../src/ui/data-api.ts')
+  assert.equal(planName('max'),'旗舰版');assert.equal(planName('promo'),'限时免费');assert.equal(planName('x1','季卡'),'季卡')
+  const promo=parseCloud({enabled:true,state:'ok',upgradeUrl:'https://data.example.com/upgrade?device=d1',
+    account:{plan:'promo',planName:'限时免费',limit:50,remaining:49,promo:true,purchasable:false,earlyUser:true,discountPercent:30}})
+  assert.equal(canBuy(promo),false)
+  assert.equal(promo.account?.discountPercent,30)
+  const paid=parseCloud({enabled:true,state:'ok',upgradeUrl:'https://data.example.com/upgrade?device=d1',account:{plan:'max',planName:'旗舰版',purchasable:true}})
+  assert.equal(canBuy(paid),true)
+  // Not told yet, as before the first read or when the service cannot be reached.
+  assert.equal(canBuy({...paid,account:undefined}),false)
+  // An expired key reads no account; the purchase page's own word is enough, and comes first.
+  assert.equal(canBuy(parseCloud({enabled:true,ownKey:true,state:'error',code:'CLOUD_AUTH_FAILED',purchasable:true,upgradeUrl:paid.upgradeUrl})),true)
+  assert.equal(canBuy({...paid,purchasable:false}),false)
+  assert.deepEqual([990,3990,9900].map(teaser),['?.9','?9.9','?9'])
+  assert.equal(parseCloud({enabled:true,account:{discountPercent:150}}).account?.discountPercent,undefined)
+  for(const bad of ['javascript:alert(1)','http://data.example.com/upgrade','https://u:p@data.example.com/upgrade','https://data.example.com/pay'])
+    assert.equal(parseCloud({enabled:true,upgradeUrl:bad}).upgradeUrl,undefined)
+})
+
+test('the plan on sale is read whole or not at all',async()=>{
+  const {parseCloud,yuan,period}=await import('../../src/ui/data-api.ts')
+  const offer={free:{daily:5,computers:1},plan:{name:'专业版',cents:990,listCents:3990,days:30,daily:200,computers:3}}
+  const read=(value:unknown)=>parseCloud({enabled:true,state:'ok',offer:value}).offer
+  assert.deepEqual(read({...offer,more:1}),offer)
+  for(const bad of [undefined,{},{free:offer.free},{...offer,free:{daily:0,computers:1}},{...offer,plan:{...offer.plan,cents:'9.9'}},{...offer,plan:{...offer.plan,name:'<>'}}])
+    assert.equal(read(bad),undefined)
+  assert.deepEqual([yuan(990),yuan(3990),yuan(10000),period(30),period(90)],['9.9','39.9','100','月','90 天'])
+})
+
+test('an early user is promised only the price the service would charge',async()=>{
+  const {parseCloud,earlyPrice}=await import('../../src/ui/data-api.ts')
+  const cloud=(cents:number,discountPercent?:number,earlyUser=true)=>parseCloud({enabled:true,account:{earlyUser,discountPercent},
+    offer:{free:{daily:5,computers:1},plan:{name:'专业版',cents,listCents:3990,days:30,daily:200,computers:3}}})
+  assert.equal(earlyPrice(cloud(990,20)),undefined,'the first period is cheaper already')
+  assert.equal(earlyPrice(cloud(3990,20)),3192)
+  assert.equal(earlyPrice(cloud(990,80)),798)
+  assert.deepEqual([earlyPrice(cloud(3990)),earlyPrice(cloud(3990,20,false)),earlyPrice(parseCloud({enabled:true}))],[undefined,undefined,undefined])
+})
+
+test('how near a plan is to its end is counted in Shanghai days, and an ended plan says so',async()=>{
+  const {expiry}=await import('../../src/ui/data-api.ts')
+  const now=Date.parse('2026-12-20T10:00:00+08:00'), at=(value:string)=>expiry(value,now)?.text
+  assert.equal(at('2026-12-20T18:00:00+08:00'),'今天到期')
+  assert.equal(at('2026-12-21T00:30:00+08:00'),'还有 1 天')
+  assert.equal(at('2026-12-27T23:00:00+08:00'),'还有 7 天')
+  assert.equal(at('2026-12-28T00:00:00+08:00'),undefined)
+  assert.deepEqual([at('2026-12-20T09:59:00+08:00'),at('2026-12-15T00:00:00+08:00')],['已到期','已到期'])
+  assert.equal(expiry('2026-12-15T00:00:00+08:00',now)?.ended,true)
+})
+
+test('an email without a plan in force is not told it never bought one',()=>{
+  assert.match(new DataRefusal('CLOUD_NO_PLAN').message,/还没有买过，或者已经到期/)
+})
+
+test('briefs from the host are read strictly',async()=>{
+  assert.deepEqual(parseBriefs({briefs:[{slot:'2026-12-21 15:30',kind:'收盘晚报',title:'收盘晚报 · 12月21日',content:'· 一条'},{slot:'x',kind:'a',title:'b',content:'c'},7]}),
+    [{slot:'2026-12-21 15:30',kind:'收盘晚报',title:'收盘晚报 · 12月21日',content:'· 一条'}])
+  assert.deepEqual(parseBriefs(null),[])
+  const client=createDataClient(async url=>{
+    assert.equal(String(url),'/api/tradingagents/data?briefs=1')
+    return new Response(JSON.stringify({ok:true,briefs:[{slot:'2026-12-21 21:30',kind:'夜间要闻',title:'夜间要闻',content:'· x'}]}),{status:200})
+  })
+  assert.equal((await client.briefs()).length,1)
+  const refused=createDataClient(async()=>new Response(JSON.stringify({ok:false,code:'CLOUD_UNAVAILABLE'}),{status:503}))
+  await assert.rejects(refused.briefs(),DataRefusal)
+})

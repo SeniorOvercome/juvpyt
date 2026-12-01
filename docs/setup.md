@@ -1,0 +1,517 @@
+# TradingAgents for DeepSeek Harness Web
+
+A native DSH Web client module. DSH owns the page, navigation, profile and client loader; the TradingAgents module provides the `TradingAgents` sidebar entry and the panel rendered in the host's main slot. This integration is separate from the legacy TradingAgents website and its API.
+
+## Build and try locally
+
+From the repository root. Requirements: Node 24 and an existing local DeepSeek Harness CLI (Web profile). The root npm lockfile supplies esbuild 0.25.12. Use a disposable checkout and a fresh DSH profile directory. No model account, real market data or existing DSH profile is needed to verify the sidebar and the unconfigured refusal path. An actual research run requires the authorized evidence and current DSH model route described below.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm run pack:check
+bundle_dir="$(mktemp -d)"
+npm --cache "$bundle_dir/npm-cache" pack --offline --ignore-scripts --pack-destination "$bundle_dir"
+bundle="$bundle_dir/tradingagents-dsh-0.1.0.tgz"
+
+# Keep the same fresh home for add and launch. Do not point this at a real profile.
+test_home="$(mktemp -d)"
+export HOME="$test_home" DSH_HOME="$test_home" ZDOTDIR="$test_home"
+export XDG_CONFIG_HOME="$test_home" XDG_DATA_HOME="$test_home"
+dsh plugin --profile web add "file:$bundle" --offline
+dsh --profile web --no-open --host 127.0.0.1 --port 0
+```
+
+The build produces `bundle/lib/client.js`, the conversation and native Team presets, and the compiled Host domain logic. The host provides React. Open the owner login URL printed by DSH using a fresh browser session. Keep the transient URL private. If DSH shows its first-use model setting, use **关闭** or **稍后配置**, without signing in to a model account or adding a key for the mount test. This does not bypass Web authentication. Select **TradingAgents** and submit only a synthetic test request; an unconfigured Host rejects it without creating a Session. Stop the isolated Host after testing.
+
+## Verification boundary
+
+- `npm test` from the repository root checks the domain, admission/deduplication, accepted role products and client boundaries.
+- Installed DSH Web 0.3.0-rc.2 was used in disposable, loopback-only profiles. The real sidebar and authenticated endpoint were exercised; a configured isolated run reached the native Risk Judge with a deterministic local test adapter. This does not test an external model, live market data or investment quality.
+- An empty row was exercised in a disposable DSH Web 0.3.0-rc.2 profile with no model credential: the conversation store, the watchlist and the data cache were created under `$DSH_HOME/data/tradingagents`, and a study was declined for want of a model. A study started from an empty row on a working model is covered by `npm test` only.
+- The market strip was looked at in the same disposable profile against a local data service from before protocol §6.12: the indices are that service's, and the line of the day's figures was drawn from made-up values.
+- A study by horizon was not run on a model here. `npm test` covers its flow, prompts and validation; the settings page was exercised in a disposable DSH Web 0.3.0-rc.2 profile, and the report page was looked at with an earlier study's receipt re-sorted by hand into horizons.
+- An analyst reading evidence on demand was not run on a model here, and no child agent has called `ta_evidence` in a real DSH: `npm test` covers the split, the readings, what later seats are handed and the tool scope, with the tool called by the test in the seat's place. The day-by-day tables were checked the same way and on made-up bars and flows; none was built from the live service's rows here. That a child is shown a tool the plugin registers and may call it once its preset's guard allows was read from the DSH 0.3.0-rc.4 tools service, not observed.
+- Desktop installation was not exercised. The legacy website, scheduler, and API were not changed. No model credential, evidence file, fixture provider, or local receipt record is distributed in the tarball.
+
+## One conversation, separate research runs
+
+The owner panel sends text to `POST /api/tradingagents/conversation` with a request ID and reads the thread through `GET`. A persistent native DSH session interprets each turn. Its tools can read published research, reply, or queue a new study. It neither runs a research Team inside the chat turn nor uses a stock-name parser to decide intent. Ask a question about published work while a Team is still running. A clear request for another study joins the queue without interrupting the current one.
+
+Foreground replies stream into the same message when DSH reaches the dedicated public answer step. The owner-only stream carries only visible assistant text, never reasoning or tool input. Reconnecting can restore the current public prefix without sending the message again; the committed answer replaces that prefix. Queue notices and missing-data notices are immediate, and a Team's final report still appears only after its native tasks and evidence checks settle.
+
+A new study uses the Shanghai calendar date when the message is accepted unless the user specifies another date. A clear cutoff in the user message is binding even when the agent omits the date; a conflicting tool date cannot start a study. If several dates could be the cutoff, the conversation asks for one date rather than guessing. An explicit cutoff such as \`as of 2026-01-05\` wins over separately referenced dates, such as when a news item was published. Relative calendar dates, such as “yesterday” or “上周五”, use the Shanghai date of message acceptance. A trading-day reference without an exact date needs clarification. The model does not pick a cutoff from the evidence catalog. Research still requires an authorized packet for the requested stock and date. When it is absent, the conversation says so instead of quietly running an older packet as today's research. Questions about an existing report use that report's own date. For point-in-time studies, the source must have been public by the cutoff. An optional ISO `publishedOn` on an evidence item is checked against the packet date; legacy items without it rely on the authorized provider's declared cutoff, not inferred dates from the summary.
+
+Market prices are separate from research evidence. The chart labels its own last available bar, never the study date as a substitute. If today's market has not closed, or there is no accepted bar for that date, the panel can show earlier accepted local coverage for the same stock or no chart. Local file coverage does not prove an exchange trading calendar or that the feed is up to date.
+
+The owner-only conversation database lives in `receiptDirectory/conversation.sqlite`. Preserve it together with the native DSH profile and research receipts if you move the setup. Exact duplicates reuse their receipt. The queue pins authorized evidence when it accepts a study and admits at most one active study for this conversation. It progresses while the Host runs. On restart, the Host matches native receipts before advancing; an uncertain start never triggers an automatic rerun. Existing studies remain visible. `GET /api/tradingagents/research?runId=…` reads the report; the previous direct research POST no longer starts work.
+
+### Where studies are kept and which model runs them
+
+A plugin added from the plugin page has an empty `tradingagents-terminal` row, and runs with it.
+
+- **Where.** With no `receiptDirectory` in the row, everything goes under DSH's home, `$DSH_HOME/data/tradingagents` (`~/.dsh/data/tradingagents` unless `DSH_HOME` is set): `receipts/` holds the finished studies and `conversation.sqlite`, `receipts/data/` the cached market data, the watchlist and this computer's id for the data service, and `workspace/` is the folder the research agents work in. The agents' folder is beside the receipts, never around them. Folders are made on first use, readable by the owner alone.
+- **Which model.** With none of `allowedProvider`, `allowedModel` and `credentialRef` in the row, a study uses the model DSH is set to, provided DSH can route to it: the provider is registered and lists that model, which is what DSH's own model selector offers. If DSH has no such model, or its catalog cannot be read, the study is declined (`AUTHORIZED_MODEL_UNAVAILABLE`) before anything is fetched or started. Switching DSH to another model moves later studies to it.
+
+An operator may instead write the row (all paths are absolute). A row that names `receiptDirectory` is used as written and nothing is filled in for it: a `workspaceRoot` left out then means the agents work where DSH opens a new session, and a `receiptDirectory` that is not an absolute path is refused (`RECEIPT_STORE_UNCONFIGURED`) rather than replaced. Keep the receipt directory private and outside the agents’ workspace. Naming any of the three route settings pins the route, and then all three must hold: the allowlist pins the **existing DSH-selected route**; it does not select an alternate model, add a second settings surface, or change DSH credentials. The profile patch contains the name of the existing credential reference, never its value.
+
+```yaml
+- id: tradingagents-terminal
+  config:
+    # driver: host            # default; 'coordinator' keeps the older model-driven loop
+    # debateRounds: 1         # bull/bear rounds when the owner has not chosen (1 or 2)
+    # mode: standard          # quick or standard when the owner has not chosen
+    # horizons: [short, long] # the horizons a study looks at when the owner has not chosen
+    evidenceFile: /absolute/private/versioned-evidence.json
+    receiptDirectory: /absolute/private/research-receipts
+    workspaceRoot: /absolute/dedicated/research-workspace
+    allowedProvider: exact-current-dsh-route
+    allowedModel: exact-current-dsh-model
+    credentialRef: EXISTING_DSH_CREDENTIAL_REFERENCE
+```
+
+The packet matches the requested `symbol` and `asOf`: `{"symbol":"600000.SH","asOf":"2026-01-05","version":"operator-pack-0001","items":[{"id":"public-ref-1","summary":"Authorized source summary."}]}`. Existing credential presence is checked through DSH, not by contacting a model vendor. The Host supplies the evidence to a Team only after an explicit new-study request is accepted. Keep the same message ID when checking uncertain delivery; a new message is not a retry of the old one.
+
+### Company names and evidence cutoffs
+
+The owner-only `POST /api/tradingagents/research/resolve` takes `{"query":"…"}` in the request body and uses authorized catalog symbols and the configured evidence
+packet. For matching company names and aliases, the Host can also set an absolute
+`stockIndexFile` in the TradingAgents row (private, operator-maintained JSON):
+`[{"symbol":"600000.SH","name":"浦发银行","aliases":["浦发"]}]`.
+Alternatively the trusted operator evidence file may include optional top-level
+`name` and `aliases`. These are used only for lookup and are not model evidence.
+Browser evidence import remains strict. The conversation Agent receives these matches as lookup hints, not commands. It can use the current conversation and ask a clarifying question; the Host still validates the symbol, cutoff and authorized evidence before opening a study. The resolver itself neither calls a model nor creates a run.
+
+### Data and read receipts
+
+The optional chart is included in the same operator packet, for example:
+
+```json
+{
+  "chart": {
+    "symbol": "600000.SH",
+    "asOf": "2026-01-05",
+    "source": "Authorized source name",
+    "adjustment": "unadjusted",
+    "bars": [{"date":"2026-01-05","open":12,"high":14,"low":11,"close":13,"volume":1300}]
+  }
+}
+```
+
+Use `unadjusted`, `qfq`, or `hfq`. Bars have strictly increasing dates no later than `asOf` or the current Shanghai date and valid OHLCV values. Missing or invalid chart data appears as unavailable, never as synthetic prices. Owner-authenticated `GET ?symbol=…&asOf=…` reads the applicable chart without creating a Session, using a model or launching a run. The run captures its own admitted chart for later reference. The chart is not injected into model prompts. Data and redistribution permissions remain the operator's responsibility.
+
+The submitted question is stored in the private run receipt and bound to the native root and evidence fingerprint. Every native child, including revisits, receives it as an opaque user research subject, not a grant of permission. The same frozen evidence can be used for distinct questions without merging their identities or products. Its owner-only detail projection is not part of the receipt list, timeline or task board. Old runs have no reconstructed question; previously queued rows without one require reconciliation.
+
+The root uses DSH’s configured model and native Team board. A role receipt is validated against its admitted assignment and evidence, then completed with native CAS; plain chat text does not publish a result. Detail includes observed persisted events and confirmed task revisions, the configured analyst roster, frozen evidence references and accepted role summaries, not raw agent messages, model settings or drafts. The final report shows the validated synthesis and last Risk Judge verdict only once native tasks and validated receipts have settled. A declined verdict is not approval. Interrupted or unconfirmed state does not authorize automatic retries, and admission is not execution.
+
+Deterministic model adapters are not distributed in this repository or its tarball. Browser activation on installed Web is not a Desktop installation claim.
+
+### Data management
+
+Users do not manage data. Daily bars, reported results, announcements and
+news come from the **TradingAgents cloud data service** when a study or a chart
+needs them. Nothing is installed, and no Python is involved. It is the only
+automatic source. When it cannot answer, the plugin says why instead of
+switching to another source.
+
+- **Free without signing in:** each installation gets a small daily free
+  quota, counted per stock per day against a random device id that the plugin
+  makes on first run.
+- **Paid plans belong to an email account.** **设置 → 数据服务** shows what is
+  left today beside the plan on sale: its price, its stocks a day drawn to scale
+  against the free ones, and a button to the service's purchase page. The price
+  and the numbers are the purchase page's own (`GET /web/state`, read with the
+  account at most once a minute); when they cannot be read the button stands
+  without them. Until the service says buying is open there is no link, only
+  暂未开放 with the price's first digit withheld (¥?.9), and during a free period no plan is shown. Payment happens only on that page (Alipay). To
+  use a plan on this computer, the owner presses **登录**, types the purchase
+  email, gets a six-digit code by mail and enters it. The
+  service returns a key of the account bound to this computer, kept in the
+  private data directory and never shown. The same works on a new computer or
+  after reinstalling. A key from the purchase result page can also be pasted.
+  **退出登录** forgets the key here, and the computer goes back to the free
+  quota. An operator may also set `cloudKey` on the `tradingagents-terminal`
+  row; it is used only when the owner has no key on that computer.
+- **Where it is:** the plugin connects to `https://ta.xiruistar.cn`
+  (`defaultCloudUrl` in `src/host/cloud.mjs`) with nothing to set. An operator
+  may set `cloudUrl` to another deployment or, for development, to a test
+  service (HTTPS, or `http://127.0.0.1`). An address that is not accepted leaves
+  the service off, and studies without an imported packet are refused with
+  "云端数据服务还没开通".
+- **When it cannot answer:** a spent quota or an expired sign-in stops the study with
+  that reason and the upgrade hint. An outage stops a study that got nothing.
+  If only part failed, the study runs and the progress list says what is missing.
+
+Daily bars are cached per stock:
+
+- **Where:** one JSON file per symbol under `bars/tradingagents-cloud/<SYMBOL>.json`
+  in the private data directory (`dataDirectory`, or `receiptDirectory/data` by
+  default). Keep it outside the agent workspace and use one DSH Web Host per
+  directory.
+- **Only closed days:** a day is stored once it is after 16:00 in Shanghai that
+  day (the close is 15:00; STAR after-hours trading ends at 15:30). The last
+  three days stay open until a bar for them arrives.
+- **Only missing ranges:** only the uncached part of a range is requested. A
+  failed or invalid response keeps what is cached; no bar is synthesized or
+  carried forward.
+- **Pinned per run:** a research run captures the chart it was admitted with
+  into its receipt. Later cache updates never change an earlier run. The chart
+  is shown to the owner; the models get a factual summary of it (see below).
+
+`GET /api/tradingagents/data?symbol=&asOf=` reads the chart for one symbol and
+date through the same cache, without creating a Session, using a model or
+launching a run. No page shows it.
+
+`dataDirectoryRoot`, `baoStockPython`, `barSource`, the previous
+market-directory schedule and the whole-market sync (`marketSync` in an older
+catalog) are no longer used and are ignored if still present.
+The old owner API actions `schedule`, `fetch_baostock` and `set_directory`
+return `INVALID_INPUT`.
+
+### Evidence gathered on demand
+
+Naming a stock is enough to start a study. When no packet was imported for
+that stock and research date, the host gathers evidence as the study is
+admitted, caches it under `evidence/<SYMBOL>/<date>.json` in the private data
+directory, and pins it to the run like an imported packet:
+
+| Kind | What becomes evidence |
+| --- | --- |
+| Daily bars | One factual summary of the pinned chart (closes, 5/20/60-day change, moving averages, range, volume) |
+| Market | One line on the whole market at the research session: the share of stocks that rose, the median change, moves of 9.8% or more, turnover, the stocks at their price limit, and the equal-weight index over 5 and 20 sessions and against its 20-session mean; and one line on the main indices |
+| Boards | One item per board the stock is in, up to twenty (and lines naming them all when there are more): the board's members' median change over 5 and 20 sessions beside the market's, how many rose 9.8% or more, its place among the boards, 主力 net over 5 sessions and how much of it is one stock's, median P/E and P/B; then the stock inside the board: its return beside the other members' median, and its place by return, P/E and P/B |
+| Reported results | Up to four periodic reports disclosed on or before the research date (revenue, net profit and their year-on-year change, EPS, ROE, gross margin) |
+| Announcements | Up to ten titles from the 90 days before the research date |
+| News | Up to eight items from the 30 days before the research date |
+
+Every seat sees all of it. Nothing dated after the research date is used. If a kind cannot be
+fetched or has nothing in that window, the study still runs: an evidence item
+tells every role what is missing, the card shows it, and the progress list
+shows each kind as it was gathered. If nothing at all can be gathered, no
+study starts. A cached result for a past date is reused once every kind was
+fetched; otherwise it is fetched again after an hour.
+
+The market and board items come from `/v1/market_context`, which answers
+with one row per board. A board is a concept when the cloud
+service holds concept members, and the stock's industry otherwise; the item
+says which. A stock sits in many concepts, a large one in a dozen or more:
+the service orders them by their 20-session strength, and every one gets an
+item of its own while the study's evidence has room (50 items and 48,000
+bytes with the chart), up to twenty. A stock in more than fit gets the
+strongest in detail, after lines that list every concept with its rank, its
+members' median change and its size.
+Concepts with too few or too many members, and lists that are not themes
+(融资融券, 沪股通, a provider's own indices), are left out.
+
+The market item also states the session's turnover beside its daily mean
+over 5 and 20 sessions, how many stocks closed at the up-limit and at the
+down-limit price beside the previous session's counts, how many reached the
+up-limit and closed below it, how many of the limit-ups are in a run of two
+or of three sessions or more and the longest run, and how the previous
+session's limit-ups did that day. A second item, from `/v1/indices`, lists
+上证指数, 深证成指, 创业板指, 科创50, 沪深300, 中证500 and 中证1000: the close,
+the change that day and over 5, 20 and 60 sessions, the close against its 20
+and 60 session means and against the highest close of 60 sessions. Both are
+numbers as they were, with no word for the market's mood or state and no
+score. A service from before these columns or that endpoint leaves them out,
+and the study does not count that as a gap.
+
+They are facts for the seats to weigh: the service sends no market-state
+label and no ranking of what to prefer. Membership is a snapshot, not
+history: a concept item states the day its members were taken, an industry
+item says it is today's classification; prices, money flow and valuation are
+the window's own. A stock in no such concept, or in an industry too small to
+summarise, gets one item that says so. A service from before the endpoint
+gives a named gap.
+
+Daily bars are unadjusted, so a dividend or a bonus issue leaves a step in the
+closes. The service sends each session's restated previous close; where it is
+not the close of the session before, that session is an ex-rights day. The
+daily item then states its 5, 20 and 60 session moves allowing for those days,
+the way the market and board items do, names the days and says that prices,
+averages and the high and low are still as traded. The watchlist measures the
+move since the last study the same way. A service that does not send the
+restated close leaves the item as it was, on unadjusted closes.
+
+The money flow item states the net of the large and extra-large orders. Each
+size's buys and sells are counted by order amount, so the sizes net to zero
+and the small and medium orders only mirror the main ones; the item says so
+rather than presenting them as a second signal.
+
+The price summary and the money flow item each add up a stretch of sessions.
+Beside them a study carries the same sessions one by one, for a question that
+turns on which day something happened: the last 20 sessions of the chart
+(`bars-`: open, high, low, close, the change on the session before and the
+volume) and the sessions the money flow item adds up (`flow-days-`: the main
+orders' net inflow and its two sizes). A table is one item with the newest
+session first, and goes on in a second item only when its rows are too long
+for one. They are made from what a study already fetches, so they cost no
+request. A stock in more boards than fit has one board fewer with an item of
+its own for them.
+
+The rest come from the cloud service's `/v1/daily_basic`, `/v1/moneyflow`,
+`/v1/fina_indicator`, `/v1/anns` and `/v1/news` endpoints. Stock names for matching questions come from its
+`/v1/stock_basic` list and are refreshed in the background weekly; a bare
+six-digit code always works. Set `autoEvidence` to `false` on the
+`tradingagents-terminal` row to require imported packets as before.
+
+### Research modes
+
+Under **设置 → 研究模式** the owner chooses how much of the team the next
+study uses. An operator may set a default with `mode` on the
+`tradingagents-terminal` row; the owner's saved choice wins over it. Studies
+already admitted keep theirs.
+
+| Mode | Seats, in working order | Model calls (one round) |
+| --- | --- | --- |
+| 快速 `quick` | The research director reads the evidence and sums it up. | 1 |
+| 标准 `standard` (default) | One analyst, who reads the evidence the question needs (see *Reading evidence on demand*); the researchers for and against together; the research director's summary; one reviewer. | 5, in four steps |
+
+- In a standard study neither side of the debate reads the other's reply of
+  the same round; with two rounds each answers the other's first reply. The
+  reviewer returns pass, revise or reject. A revise sends the summary back to
+  the research director once.
+- A quick study has no analyst, no debate and no review. Its outcome is
+  **快速研究 · 未复核**, its report says what it went without, and the figure
+  check below still runs. The debate setting does not apply to it.
+- A study started before this version keeps the seats it was admitted with,
+  the analysts by desk included, and is read as before.
+- The native Team board has four stages (Analysis, Research, Proposal, Risk
+  review) in a standard study; a quick study has Proposal alone.
+
+Every seat's prompt now opens with one line on what that seat is there to do.
+Before, a seat knew only its role id.
+
+### Conclusions and wording
+
+A study concludes no direction. The research director's summary (研究小结)
+says what the evidence establishes and what stays unresolved, then lists the
+points in favour (有利的论据) and the points against with the risks
+(不利的论据和风险). No seat calls the stock bullish, neutral or bearish or
+forecasts its price: every prompt says so, the summary's output schema has no
+field for a stance and a reply that carries one is refused, and the reviewer
+sends back a summary that concludes a direction in its wording. That last
+check is a model's reading, not a code check. Every role is also told never
+to give buy, sell or hold calls, price targets, position sizes or stop-loss
+levels. Every published report ends with "仅为研究参考，不构成投资建议。"
+The conversation assistant follows the same rule when it answers about a
+study.
+
+### Claims and the figure check
+
+Every seat except the one that states the view returns its report as `text` and one to eight
+`claims`. A claim is one sentence with the one to four evidence items that
+state it. A reply without claims is unusable and is asked for once more, like
+a reply that is not JSON. Studies from before claims keep their reports as
+they were.
+
+The Host then checks figures without a model. A figure is a number with a
+decimal point, a percent sign or a money or multiple unit (亿, 万, 元, 倍);
+dates, stock codes and bare counts such as "近 5 日" are left alone, and a date
+written out in the evidence (2026-12-18) is not a number it states. A claim's
+figures must appear in the evidence that claim cites; the figures in `text`,
+anywhere in the evidence the product cites; the view's summary, basis and
+risks, in the proposal's evidence. Rounding is allowed to the precision the
+figure was written with ("约 650 亿" matches 646.27 亿), and amounts match
+across 万 and 亿.
+
+A figure that is not found is marked **未在引用证据中找到** beside the sentence
+that has it, in the panel and in the copied report, and each product shows a
+line such as "数字核对：8 个数字，2 个未在引用证据中找到". A figure written to a
+decimal place that another evidence item of the same study states is a missing
+reference rather than an untraceable number: it is shown as a plain note,
+**出处没有列入引用**, with up to three of those items, and counted apart
+("1 个的出处没有列入引用"). A whole number is never traced this way, because it
+turns up in too many items by chance. Later seats receive the same list and
+are told to cite the named items when they use such a figure, and to rely on
+any other only if they find it in the evidence themselves. The check never
+refuses a product: a figure a seat worked out itself is not in the evidence and
+is marked too, unless the same text writes out the sum or difference it came
+from right beside it ("相差1.60个百分点（按91.18%减89.58%计）"), the cited evidence
+states both terms and the result is right, its sign included unless the wording
+gives only a size (相差, or a fall written without a minus). Those are counted
+apart ("1 个按文中写明的算式算出").
+Apart from that it does not check the direction of a change stated in words, and it is worked
+out on each read from the pinned evidence, so nothing about it is stored.
+
+### Watchlist
+
+**自选股** in the header opens the owner's list of watched stocks, up to 30,
+stored as `watchlist.json` in the private data directory. A stock is added by
+name or code; a text that names several stocks is asked back.
+
+Each stock shows its last finished study (research date, and 快速研究
+when nothing reviewed it) and one line on where it stands:
+
+| Line | Meaning |
+| --- | --- |
+| 还没研究过 | No finished study of the stock yet. |
+| 还没检查 | A study exists; nothing has been compared with it since. |
+| 有 N 条新资料 | The last check found N reports, announcements or news items newer than the study. They are listed under the stock. |
+| 没有新资料 | The last check found none. A kind that could not be fetched is named beside it, because something new may be hiding there. |
+| 今天的数据额度用完了… and the like | The check could not gather; the reason is the data service's. |
+| 正在研究 | A study of the stock is queued or running. |
+
+**检查变化** (one stock) and **检查全部变化** gather the day's evidence for the
+stock exactly as a new study would, and compare it with the last finished
+study:
+
+- An item counts as new when it was published after that study's research
+  date, or on it without the study having had it. Only reports,
+  announcements and news count; prices, valuation and money flow change every
+  day and are not "news".
+- The price line gives the change in close from the study's research date
+  (the session on or before it) to the latest session, and the sessions
+  between.
+- A check costs what gathering costs: one data unit per stock per day, shared
+  with a study of the same stock that day, which then reuses what was
+  gathered.
+- A check starts no study and states no view. **更新研究** sends an ordinary
+  message to the conversation ("更新研究 贵州茅台 600519，上次研究截至 …"), which
+  queues a study like any other request.
+- A check belongs to the study it was compared with. When a newer study of
+  the stock finishes, the old check is dropped.
+
+The list is served on the data route to the owner only: `GET ?watchlist=1`,
+and `POST` with `{"action":"watch","symbol"|"query"}`,
+`{"action":"unwatch","symbol"}` or `{"action":"watch_check","symbol"}`.
+
+### The market strip
+
+Above every page but **设置** a strip states the market at its last closed
+session: each main index's change of the day (and its close when the panel is
+wide), then the share of stocks that rose, the median change, the turnover and
+the stocks that closed at their price limit. **展开** shows the indices as
+tiles and every fact the service states about the day; the panel remembers
+which way it was left. The strip is the same whatever stock is being read, so
+a report no longer carries the market of its own day as a block: that market
+is still among the study's evidence, under **本次用到的资料**.
+
+The host reads it from the data service's two whole-market endpoints
+(protocol §6.11 for the indices, §6.12 for the market's own figures), at most
+every five minutes. Neither names a stock, so the strip spends no unit. A
+service from before §6.12 gives the indices alone, and with no service
+configured there is no strip.
+
+### Boards
+
+**板块** in the header opens the boards of the last closed session, as the data
+service summarises them (protocol §6.9 and §6.10): concept boards when
+the service holds their members, industries otherwise. The line under the
+title says which, the session, the window, and the date the membership is of.
+
+Each board shows the median move of its members that day, over 5 sessions and
+over the window, and the sum of their 主力 net over 5 sessions; under the name,
+how many members traded, the share that rose, how many rose 9.8% or more, and
+the member whose net is the largest in size. The list can be ordered by any of
+the four figures and filtered by name; the first 60 are shown until asked for
+all.
+
+A board opens to its members that traded, ordered by their return over the
+window, each with the day's move, the 5-session and window returns, its rank
+in the board, its 主力 net, PE and PB. **研究** sends "分析一下 …" to the
+conversation, as typing it would; **加自选** adds the stock to the watchlist.
+
+Everything on the panel is a count, a median, a rank or a sum of what already
+happened. It marks no board or stock as one to buy and says nothing about what
+comes next; current membership is applied to past sessions, as the evidence
+items say. The requests spend no unit of the data quota, and the Host asks the
+service at most every five minutes. Without a configured data service, or on
+a day it has no summary, the panel says so.
+
+The panel reads the owner-only data route: `GET /api/tradingagents/data?boards=1`
+and `?board=<name>`.
+
+### Research progress
+
+While a study runs, its card shows each step as it happens: the daily bars and
+each kind of evidence that were gathered, each stage starting (including the round of the bull/bear debate),
+which role is working and for how long, the tools that role has called (one
+line each, expandable to show the call's input) and a short excerpt of what
+each role handed in. The list collapses into **研究过程** once the study ends.
+It is read from the run receipt and the working role's own session log; it is
+shown to the owner only and never sent to the models.
+
+### Horizons
+
+A study is organised by horizon, because the short term and the medium and
+long term are different questions answered from different evidence:
+
+| Horizon | Looks ahead | Turns on |
+| --- | --- | --- |
+| 短期 `short` | the coming days to a few weeks | price and volume, money flow, news and announcements as catalysts, the market and the boards the stock moves with |
+| 中长期 `long` | the coming quarters and beyond | reported results and their trend, valuation, the industry and the company's place in it, announcements that change the business |
+
+Under **设置 → 分析维度** the owner ticks which the next study looks at; both
+are on by default and one must stay on. A question that names a horizon
+(短线, 短期, 波段; 中长期, 长期, 长线) gets a study of that horizon whatever the
+setting says. An operator may set a default with `horizons` (for example
+`[short]`) on the `tradingagents-terminal` row; the owner's saved choice wins
+over it. The choice is fixed when a study is admitted.
+
+What it changes:
+
+- Every seat is told the horizons and to keep them apart: a fact that matters
+  at one is not an argument at the other.
+- The analyst and the researchers name, on each claim, the horizon it speaks
+  to. With two horizons a reply whose claims name none is refused like any
+  other unusable reply: asked once more, then the study stops.
+- The research director's summary carries its points under each horizon
+  (`views`), with at least one point at every horizon. The report shows, for
+  each horizon, what the analyst established there, then the points in favour
+  and against.
+- A study still concludes no direction: no horizon is summed up as bullish,
+  neutral or bearish.
+
+The researchers for and against, the research director and the reviewer
+always take part.
+
+### Reading evidence on demand
+
+A study's evidence is gathered once, when it starts, as before: the same
+requests, the same cache and the same use of the day's quota. What changed is
+how much of it is put in front of a seat. Handing every seat everything puts
+results in front of a short-term question and board tables in front of a
+long-term one, and what does not bear on the question gets in the way.
+
+- **The analyst starts with a base**: the price summary, the valuation, the
+  newest reported results and the note on what could not be gathered.
+- **The rest is on a shelf**, listed by kind with one line an item: the
+  day-by-day prices (`bars`), money flow with its day-by-day table (`flow`),
+  the market and the indices (`mkt`), the boards (`brd`), earlier results
+  (`fin`), announcements (`notice`) and news (`news`). A line says what an
+  item is (a heading, an announcement's title, a headline), not what it says.
+- **The analyst reads what the question turns on** with the `ta_evidence`
+  tool, by kind or by id. It is asked to read one kind a call, so that the
+  owner sees each kind open as the analyst comes to it; a call that names
+  several is still answered. A call returns every item of its kind in full, so
+  twenty sessions of prices or of money flow are one call and one item, not
+  twenty. The tool reads the study's own packet and nothing
+  else; it is shown to the analyst's preset alone and answers only the child
+  that is at work on that study.
+- **Later seats are handed what was read**: the base, plus every item the
+  analyst read or cited, and they are told so. An analyst that hands in having
+  read nothing more leaves them nothing to go on, so they are then handed the
+  whole packet; the study's steps say so.
+- **Nothing about the record changes.** The study's evidence, its version, the
+  ids a claim may cite and the figure check are those of the whole packet.
+  **研究过程** shows what the analyst read, by kind, with a count where an
+  item is one board, reporting period, announcement or news item.
+
+A quick study has no analyst and its director is handed everything. So is
+every seat of a study from an imported packet, whose items have no kinds. An
+operator may set `evidenceReading: all` on the `tradingagents-terminal` row to
+have every seat handed everything, as before.
+
+### Research materials
+
+A study gathers its own evidence, so there is no page for this. Through `POST /api/tradingagents/data` the authenticated DSH owner can import a JSON packet (`{"action":"import","packet":…}`, maximum 48,000 bytes), or read the operator-configured `evidenceFile` (`{"action":"sync"}`). For coverage, optionally add a flat `coverage` map such as `{"news":"available","fundamentals":"missing"}`. Absent coverage is undeclared, not measured. Import and sync never start a run. No brokerage or data-vendor credentials are accepted.
+
+The private catalog is saved in the same data directory. The catalog is written atomically and bounded at 128 snapshots. Invalid packets preserve good entries. Duplicate content does not add a snapshot even if its label is changed. A historical duplicate does not change the active snapshot. An operator-configured legacy file can carry extra envelope and item metadata; only the documented fields are projected. Browser imports reject extra fields. New admission and saved packets cannot use a cutoff later than today in Shanghai. A packet that embeds a chart for the requested symbol and date is used as is; otherwise the chart is read through the bar cache. A chart alone never qualifies a run for research.
+
+For an operator who already has a locally authorized daily CSV, configure `legacyChartCsvFile` to its absolute path and put the explicit chart `symbol`, `asOf`, `source` and `adjustment` in `evidenceFile` (omit `chart.bars` in this mode). The CSV uses the old project's `Date,Open,High,Low,Close,Volume` fields; this standalone reader handles plain numeric CSV, not arbitrary legacy output. It sorts by date, rejects duplicate/invalid/out-of-window rows in the normal validator, and does not treat chart bars as research evidence. The browser cannot supply a CSV path.
+
+
+---
+
+[📡 free trading signals — daily picks](https://194-242-56-10.sslip.io/m/gh)
